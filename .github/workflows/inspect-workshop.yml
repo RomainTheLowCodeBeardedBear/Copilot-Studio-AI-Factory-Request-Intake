@@ -1,0 +1,39 @@
+name: Inspect workshop archive
+on:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/inspect-workshop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect filenames and nested ZIP manifests
+        run: |
+          python - <<'PY'
+          import io
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          def inspect(archive, depth=0):
+              for item in archive.infolist():
+                  if item.is_dir():
+                      continue
+                  name = item.filename
+                  print(ascii(name))
+                  if PurePosixPath(name).name.lower() in {"solution.xml", "customizations.xml"}:
+                      raise SystemExit("Power Platform solution manifest found.")
+                  if name.lower().endswith(".zip"):
+                      if depth >= 4 or item.file_size > 25_000_000:
+                          raise SystemExit("Nested archive requires manual review.")
+                      with ZipFile(io.BytesIO(archive.read(item))) as nested:
+                          inspect(nested, depth + 1)
+
+          for path in sorted(Path(".").glob("*.zip")):
+              with ZipFile(path) as archive:
+                  inspect(archive)
+          PY
